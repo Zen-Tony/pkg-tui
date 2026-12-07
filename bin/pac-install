@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Instalador de paquetes oficiales (core + extra) con fzf + gum
+set -uo pipefail
+
+ACCENT=39   # azul Arch
+TITLE="  Pacman · core + extra"
+
+banner() {
+  clear
+  gum style --border rounded --border-foreground "$ACCENT" --foreground "$ACCENT" \
+    --padding "0 3" --margin "1 2" --bold "$TITLE" "$1"
+}
+
+pause() {
+  echo
+  gum style --faint --margin "0 2" "Presiona cualquier tecla para volver al menú..."
+  read -rsn1
+}
+
+pick() { # $1 = prompt, resto = args extra de fzf; stdin = lista
+  local prompt=$1; shift
+  fzf --ansi --multi --reverse --height=100% --border=rounded \
+      --prompt="$prompt ❯ " --pointer="▶" --marker="✓" \
+      --header="TAB seleccionar · CTRL-A todos · ENTER confirmar · ESC volver" \
+      --bind 'ctrl-a:toggle-all' \
+      --color="prompt:$ACCENT,pointer:$ACCENT,marker:green,border:$ACCENT" \
+      --preview-window='right:55%:wrap' "$@" | awk '{print $1}'
+}
+
+confirm_list() { # $1 = acción, resto = paquetes
+  local action=$1; shift
+  banner "$action ${#@} paquete(s)"
+  printf '%s\n' "$@" | gum format -t code
+  echo
+  gum confirm --selected.background="$ACCENT" "¿$action estos paquetes?"
+}
+
+do_install() {
+  local -a pkgs
+  mapfile -t pkgs < <(
+    pacman -Sl core extra 2>/dev/null | awk '{
+      inst = (tolower($4) ~ /installed/) ? "  \033[32m[instalado]\033[0m" : ""
+      printf "%s  \033[36m%s\033[0m \033[90m%s\033[0m%s\n", $2, $1, $3, inst
+    }' | pick "Instalar" --preview='pacman -Si {1}')
+  ((${#pkgs[@]})) || return
+  confirm_list "Instalar" "${pkgs[@]}" || return
+  sudo pacman -S --needed "${pkgs[@]}"
+  pause
+}
+
+do_remove() {
+  local -a pkgs
+  mapfile -t pkgs < <(
+    pacman -Qn | awk '{printf "%s \033[90m%s\033[0m\n", $1, $2}' \
+      | pick "Desinstalar" --preview='pacman -Qi {1}')
+  ((${#pkgs[@]})) || return
+  confirm_list "Desinstalar" "${pkgs[@]}" || return
+  sudo pacman -Rns "${pkgs[@]}"
+  pause
+}
+
+do_update() {
+  banner "Actualizar sistema"
+  sudo pacman -Syu
+  pause
+}
+
+do_orphans() {
+  local -a orphans
+  mapfile -t orphans < <(pacman -Qdtq)
+  if ((${#orphans[@]} == 0)); then
+    banner "Huérfanos"
+    gum style --foreground green --margin "0 2" "✓ No hay paquetes huérfanos."
+    pause; return
+  fi
+  confirm_list "Eliminar huérfanos:" "${orphans[@]}" || return
+  sudo pacman -Rns "${orphans[@]}"
+  pause
+}
+
+while true; do
+  banner "Elige una opción"
+  choice=$(gum choose --cursor="▶ " --cursor.foreground="$ACCENT" --selected.foreground="$ACCENT" \
+    "  Instalar paquetes" \
+    "  Desinstalar paquetes" \
+    "  Actualizar sistema" \
+    "  Limpiar huérfanos" \
+    "  Salir") || exit 0
+  case $choice in
+    *Instalar*)    do_install ;;
+    *Desinstalar*) do_remove ;;
+    *Actualizar*)  do_update ;;
+    *huérfanos*)   do_orphans ;;
+    *)             exit 0 ;;
+  esac
+done

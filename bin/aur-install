@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Instalador de paquetes del AUR (vía yay) con fzf + gum
+set -uo pipefail
+
+ACCENT=212  # rosa
+TITLE="  AUR · yay"
+
+banner() {
+  clear
+  gum style --border rounded --border-foreground "$ACCENT" --foreground "$ACCENT" \
+    --padding "0 3" --margin "1 2" --bold "$TITLE" "$1"
+}
+
+pause() {
+  echo
+  gum style --faint --margin "0 2" "Presiona cualquier tecla para volver al menú..."
+  read -rsn1
+}
+
+pick() {
+  local prompt=$1; shift
+  fzf --ansi --multi --reverse --height=100% --border=rounded \
+      --prompt="$prompt ❯ " --pointer="▶" --marker="✓" \
+      --bind 'ctrl-a:toggle-all' \
+      --color="prompt:$ACCENT,pointer:$ACCENT,marker:green,border:$ACCENT" \
+      --preview-window='right:55%:wrap' "$@" | awk '{print $1}'
+}
+
+confirm_list() {
+  local action=$1; shift
+  banner "$action ${#@} paquete(s)"
+  printf '%s\n' "$@" | gum format -t code
+  echo
+  gum confirm --selected.background="$ACCENT" "¿$action estos paquetes?"
+}
+
+do_install() {
+  local -a pkgs
+  mapfile -t pkgs < <(
+    yay -Sl aur 2>/dev/null | awk '{
+        inst = (tolower($4) ~ /installed/) ? "  \033[32m[instalado]\033[0m" : ""
+        printf "%s%s\n", $2, inst
+      }' | pick "AUR" \
+        --header="TAB seleccionar · CTRL-P ver PKGBUILD · CTRL-O ver info · ENTER confirmar · ESC volver" \
+        --preview='yay -Sia {1}' \
+        --bind 'ctrl-p:change-preview(yay -Gp {1})' \
+        --bind 'ctrl-o:change-preview(yay -Sia {1})')
+  ((${#pkgs[@]})) || return
+  gum style --foreground 214 --margin "1 2" \
+    "⚠ Los paquetes del AUR los sube cualquiera. Revisa el PKGBUILD antes de instalar."
+  confirm_list "Instalar" "${pkgs[@]}" || return
+  yay -S --aur --needed "${pkgs[@]}"
+  pause
+}
+
+do_remove() {
+  local -a pkgs
+  mapfile -t pkgs < <(
+    pacman -Qm | awk '{printf "%s \033[90m%s\033[0m\n", $1, $2}' \
+      | pick "Desinstalar (AUR)" \
+        --header="TAB seleccionar · ENTER confirmar · ESC volver" \
+        --preview='pacman -Qi {1}')
+  ((${#pkgs[@]})) || return
+  confirm_list "Desinstalar" "${pkgs[@]}" || return
+  sudo pacman -Rns "${pkgs[@]}"
+  pause
+}
+
+do_update() {
+  banner "Actualizar paquetes del AUR"
+  yay -Sua
+  pause
+}
+
+while true; do
+  banner "Elige una opción"
+  choice=$(gum choose --cursor="▶ " --cursor.foreground="$ACCENT" --selected.foreground="$ACCENT" \
+    "  Instalar del AUR" \
+    "  Desinstalar paquetes del AUR" \
+    "  Actualizar paquetes del AUR" \
+    "  Salir") || exit 0
+  case $choice in
+    *Instalar*)    do_install ;;
+    *Desinstalar*) do_remove ;;
+    *Actualizar*)  do_update ;;
+    *)             exit 0 ;;
+  esac
+done
