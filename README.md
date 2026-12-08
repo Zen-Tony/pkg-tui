@@ -10,7 +10,7 @@ Se abren en kitty con la clase `app-tui`, flotando y centradas (1400×900) en Hy
 ## Instalar
 
 ```bash
-git clone <tu-repo> ~/pkg-tui
+git clone https://github.com/Zen-Tony/pkg-tui.git ~/pkg-tui
 cd ~/pkg-tui
 ./install.sh
 ```
